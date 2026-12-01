@@ -1,0 +1,6 @@
+{
+  "name": "AGS — April Grosir Supplier Kosmetik",
+  "description": "Toko e-commerce kosmetik dan kecantikan terpercaya untuk pembelian retail maupun grosir dengan sistem harga berjenjang otomatis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

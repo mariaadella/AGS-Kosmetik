@@ -1,0 +1,106 @@
+name: AGS Kosmetik — Auto Migration & Deploy
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      confirm_destructive_migration:
+        description: "Set 'true' untuk menyetujui migrasi destruktif (DROP/TRUNCATE/DELETE)"
+        required: false
+        default: "false"
+
+jobs:
+  verify-and-migrate:
+    name: Verify Schema, Run Migration Checks & Apply to Supabase
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check & production build verification
+        run: npm run lint && npm run build
+
+      - name: Verify migration integrity & check destructive SQL
+        env:
+          CONFIRM_DESTRUCTIVE: ${{ github.event.inputs.confirm_destructive_migration }}
+        run: |
+          if [ "$CONFIRM_DESTRUCTIVE" = "true" ]; then
+            node scripts/db-migrate.mjs check --allow-destructive
+          else
+            npm run db:check
+          fi
+
+      - name: Setup Supabase CLI
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Link & Push Migrations to Supabase AGS-Kosmetik
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          test -n "$SUPABASE_ACCESS_TOKEN" || (echo "Missing SUPABASE_ACCESS_TOKEN secret" && exit 1)
+          test -n "$SUPABASE_PROJECT_REF" || (echo "Missing SUPABASE_PROJECT_REF secret" && exit 1)
+          test -n "$SUPABASE_DB_PASSWORD" || (echo "Missing SUPABASE_DB_PASSWORD secret" && exit 1)
+          supabase link --project-ref "$SUPABASE_PROJECT_REF" --yes
+          supabase db push --remote --include-all --yes
+
+  deploy-vercel:
+    name: Deploy Website AGS to Vercel
+    needs: verify-and-migrate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel Environment Information
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build Project Artifacts
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          vercel build --prod --token="$VERCEL_TOKEN"
+
+      - name: Deploy Project Artifacts to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
